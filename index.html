@@ -1,132 +1,235 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ar">
 <head>
-<meta charset="UTF-8">
-<title>Voxel Gesture Fixed</title>
-<style>
-  body { margin:0; overflow:hidden; background:#000; }
-  video { display:none; }
-</style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>AR Math Lab - Pro Edition</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        #video { display: none; }
+        canvas { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; }
+
+        #ui-layer {
+            position: absolute; top: 15px; left: 15px; right: 15px;
+            display: flex; justify-content: space-between; pointer-events: none; z-index: 100;
+        }
+        .panel {
+            background: rgba(0, 15, 30, 0.8); border: 2px solid #00d2ff;
+            color: #fff; padding: 15px; border-radius: 12px; backdrop-filter: blur(10px);
+            box-shadow: 0 0 20px rgba(0, 210, 255, 0.3);
+        }
+        h2 { margin: 0 0 8px 0; font-size: 16px; color: #00d2ff; border-bottom: 1px solid #00d2ff; padding-bottom: 5px; }
+        p { margin: 5px 0; font-size: 13px; font-weight: 500; }
+
+        #mode-badge {
+            position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%);
+            padding: 12px 35px; background: #00d2ff; color: #000; font-weight: 900;
+            border-radius: 50px; z-index: 100; box-shadow: 0 0 25px #00d2ff;
+            transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            text-transform: uppercase; letter-spacing: 1px;
+        }
+    </style>
 </head>
 <body>
 
-<video id="video" playsinline></video>
+<div id="ui-layer">
+    <div class="panel">
+        <h2>التحكم الذكي 🧠</h2>
+        <p>✨ قرص بالفراغ: إنشاء</p>
+        <p>🎯 قرص على جسم: تحريك</p>
+        <p>👋 فتح اليد: إيقاف</p>
+    </div>
+    <div class="panel" style="direction: ltr;">
+        <p id="debug">System Ready</p>
+        <p id="counter">Objects: 0</p>
+    </div>
+</div>
+
+<div id="mode-badge">Initializing Camera...</div>
+
+<video id="video" playsinline autoplay muted></video>
+<canvas id="output_canvas"></canvas>
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
 
 <script>
-/* ========= THREE ========= */
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x000000);
+    const debugText = document.getElementById('debug');
+    const modeBadge = document.getElementById('mode-badge');
+    const objCounter = document.getElementById('counter');
+    const videoElement = document.getElementById("video");
+    const canvasElement = document.getElementById("output_canvas");
+    const canvasCtx = canvasElement.getContext('2d');
 
-const camera = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.1, 100);
-camera.position.z = 10;
+    /* --- 1. Three.js: المحرك الرسومي --- */
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.z = 18;
 
-const renderer = new THREE.WebGLRenderer({ antialias:true });
-renderer.setSize(innerWidth, innerHeight);
-document.body.appendChild(renderer.domElement);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(window.devicePixelRatio);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
 
-scene.add(new THREE.AmbientLight(0xffffff, 0.7));
-const light = new THREE.DirectionalLight(0xffffff, 0.6);
-light.position.set(5,8,6);
-scene.add(light);
+    // تحسين الإضاءة
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+    scene.add(ambientLight);
+    const directionalLight = new THREE.DirectionalLight(0x00d2ff, 1);
+    directionalLight.position.set(5, 10, 7.5);
+    scene.add(directionalLight);
 
-/* ========= VOXELS ========= */
-const group = new THREE.Group();
-scene.add(group);
+    let objects = [];
+    let draggedObject = null;
 
-const box = new THREE.BoxGeometry(1,1,1);
-const mat = new THREE.MeshStandardMaterial({ color: 0x0077ff });
+    function spawnShape(x, y, type = 'cube') {
+        let geometry;
+        if(type === 'cube') geometry = new THREE.BoxGeometry(3, 3, 3);
+        else geometry = new THREE.SphereGeometry(1.8, 32, 32);
 
-for(let x=-2;x<=2;x++){
-  for(let y=-2;y<=2;y++){
-    for(let z=-2;z<=2;z++){
-      if(Math.random()>0.6){
-        const m = new THREE.Mesh(box,mat);
-        m.position.set(x,y,z);
-        group.add(m);
-      }
+        const material = new THREE.MeshStandardMaterial({
+            color: new THREE.Color(`hsl(${Math.random() * 360}, 70%, 60%)`),
+            roughness: 0.2, metalness: 0.7,
+            transparent: true, opacity: 0.9
+        });
+
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.set(x, y, 0);
+
+        // تأثير شبكي (Hologram Look)
+        const wireframe = new THREE.LineSegments(
+            new THREE.WireframeGeometry(geometry),
+            new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4 })
+        );
+        mesh.add(wireframe);
+
+        scene.add(mesh);
+        objects.push(mesh);
+        objCounter.innerText = `Objects: ${objects.length}`;
+        return mesh;
     }
-  }
-}
 
-let autoRotate = true;
-
-/* ========= RENDER LOOP (مستقل) ========= */
-function render(){
-  requestAnimationFrame(render);
-  if(autoRotate){
-    group.rotation.y += 0.01;
-    group.rotation.x += 0.005;
-  }
-  renderer.render(scene,camera);
-}
-render();
-
-/* ========= HANDS ========= */
-const video = document.getElementById("video");
-
-async function startCamera(){
-  try{
-    const stream = await navigator.mediaDevices.getUserMedia({ video:true });
-    video.srcObject = stream;
-    await video.play();
-    startHands();
-  }catch(e){
-    console.log("Camera blocked");
-  }
-}
-
-function startHands(){
-  const hands = new Hands({
-    locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
-  });
-
-  hands.setOptions({
-    maxNumHands:1,
-    minDetectionConfidence:0.7,
-    minTrackingConfidence:0.7
-  });
-
-  hands.onResults(res=>{
-    if(!res.multiHandLandmarks) return;
-    const lm = res.multiHandLandmarks[0];
-    const palm = lm[0];
-
-    let open = 0;
-    [8,12,16,20].forEach(i=>{
-      const d = Math.hypot(lm[i].x-palm.x, lm[i].y-palm.y);
-      if(d>0.2) open++;
+    /* --- 2. MediaPipe: الذكاء الاصطناعي --- */
+    const hands = new Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
     });
 
-    autoRotate = open >= 3;
-    if(open < 2){
-      group.rotation.set(0,0,0);
+    hands.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.75,
+        minTrackingConfidence: 0.75
+    });
+
+    let pinchStartTime = 0;
+    let isPinching = false;
+
+    hands.onResults(results => {
+        canvasElement.width = window.innerWidth;
+        canvasElement.height = window.innerHeight;
+
+        canvasCtx.save();
+        canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+        // مرآة الفيديو
+        canvasCtx.translate(canvasElement.width, 0);
+        canvasCtx.scale(-1, 1);
+        canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+        canvasCtx.restore();
+
+        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+            const lm = results.multiHandLandmarks[0];
+            const indexTip = lm[8];
+            const thumbTip = lm[4];
+
+            // مسافة القرص 👌
+            const dist = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y);
+
+            // تحويل الإحداثيات للفضاء الثلاثي
+            const centerX = (indexTip.x + thumbTip.x) / 2;
+            const centerY = (indexTip.y + thumbTip.y) / 2;
+            const x3D = (0.5 - centerX) * 35;
+            const y3D = (0.5 - centerY) * 22;
+
+            if (dist < 0.055) { 
+                if (!isPinching) {
+                    isPinching = true;
+                    let nearest = null;
+                    let minDist = 4.5;
+
+                    objects.forEach(obj => {
+                        const d = obj.position.distanceTo(new THREE.Vector3(x3D, y3D, 0));
+                        if(d < minDist) { minDist = d; nearest = obj; }
+                    });
+
+                    if (nearest) {
+                        draggedObject = nearest;
+                        modeBadge.innerText = "Dragging Object ✥";
+                        modeBadge.style.background = "#00ff88";
+                    } else {
+                        pinchStartTime = Date.now();
+                        modeBadge.innerText = "Creating... 🧊";
+                        modeBadge.style.background = "#ffa500";
+                    }
+                } else {
+                    if (draggedObject) {
+                        // تحريك سلس باستخدام Lerp
+                        draggedObject.position.lerp(new THREE.Vector3(x3D, y3D, 0), 0.15);
+                        draggedObject.rotation.x += 0.04;
+                        draggedObject.rotation.y += 0.04;
+                    } else {
+                        if (Date.now() - pinchStartTime > 700) {
+                            spawnShape(x3D, y3D, Math.random() > 0.5 ? 'cube' : 'sphere');
+                            pinchStartTime = Date.now() + 5000;
+                            modeBadge.innerText = "Success! ✨";
+                        }
+                    }
+                }
+            } else {
+                isPinching = false;
+                draggedObject = null;
+                modeBadge.innerText = "Ready 👋";
+                modeBadge.style.background = "#00d2ff";
+            }
+            drawCursor(lm[8], isPinching);
+            debugText.innerText = `X: ${x3D.toFixed(1)} | Y: ${y3D.toFixed(1)}`;
+        }
+    });
+
+    function drawCursor(lm, active) {
+        const x = (1 - lm.x) * canvasElement.width;
+        const y = lm.y * canvasElement.height;
+        canvasCtx.beginPath();
+        canvasCtx.arc(x, y, active ? 15 : 10, 0, 2 * Math.PI);
+        canvasCtx.fillStyle = active ? "#00ff88" : "rgba(0, 210, 255, 0.6)";
+        canvasCtx.fill();
+        canvasCtx.strokeStyle = "white";
+        canvasCtx.lineWidth = 3;
+        canvasCtx.stroke();
     }
-  });
 
-  const cam = new Camera(video,{
-    onFrame: async()=>{
-      if(video.readyState === 4){
-        await hands.send({ image: video });
-      }
-    },
-    width:640,
-    height:480
-  });
-  cam.start();
-}
+    const cameraUtils = new Camera(videoElement, {
+        onFrame: async () => { await hands.send({ image: videoElement }); },
+        width: 1280, height: 720
+    });
+    cameraUtils.start();
 
-startCamera();
+    function animate() {
+        requestAnimationFrame(animate);
+        // دوران بسيط لكل الأجسام غير الممسوكة
+        objects.forEach(obj => {
+            if (obj !== draggedObject) {
+                obj.rotation.y += 0.01;
+            }
+        });
+        renderer.render(scene, camera);
+    }
+    animate();
 
-/* ========= RESIZE ========= */
-addEventListener('resize',()=>{
-  camera.aspect = innerWidth/innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth,innerHeight);
-});
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
 </script>
 </body>
 </html>
